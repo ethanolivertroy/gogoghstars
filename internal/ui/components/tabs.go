@@ -3,6 +3,7 @@ package components
 import (
 	"fmt"
 
+	"github.com/charmbracelet/bubbles/paginator"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/ethanolivertroy/gogoghstars/internal/storage"
@@ -23,14 +24,30 @@ type TabsModel struct {
 	tabs      []TabItem
 	activeTab int
 	width     int
+
+	// Pagination state for handling tab overflow
+	paginator paginator.Model
+	perPage   int // Number of tabs per page
 }
 
 // NewTabsModel creates a new tabs model
 func NewTabsModel(width int) *TabsModel {
+	p := paginator.New()
+	p.Type = paginator.Arabic // Shows "Page 1 of 2"
+	p.PerPage = 7
+	p.ActiveDot = lipgloss.NewStyle().
+		Foreground(styles.Primary).
+		Render("•")
+	p.InactiveDot = lipgloss.NewStyle().
+		Foreground(styles.Subtle).
+		Render("•")
+
 	return &TabsModel{
 		tabs:      []TabItem{},
 		activeTab: 0,
 		width:     width,
+		paginator: p,
+		perPage:   7,
 	}
 }
 
@@ -77,6 +94,13 @@ func (m *TabsModel) SetTabs(lists []*storage.RepoList, reposByList map[string][]
 	if m.activeTab >= len(m.tabs) {
 		m.activeTab = 0
 	}
+
+	// Configure paginator based on tab count
+	totalPages := (len(m.tabs) + m.perPage - 1) / m.perPage
+	m.paginator.SetTotalPages(totalPages)
+
+	// Ensure active tab is on current page
+	m.ensureActiveTabOnCurrentPage()
 }
 
 // Update handles messages
@@ -91,6 +115,12 @@ func (m *TabsModel) NextTab() {
 		return
 	}
 	m.activeTab = (m.activeTab + 1) % len(m.tabs)
+
+	// Auto-switch page if needed
+	newPage := m.activeTab / m.perPage
+	if newPage != m.paginator.Page {
+		m.paginator.Page = newPage
+	}
 }
 
 // PrevTab moves to the previous tab
@@ -102,12 +132,59 @@ func (m *TabsModel) PrevTab() {
 	if m.activeTab < 0 {
 		m.activeTab = len(m.tabs) - 1
 	}
+
+	// Auto-switch page if needed
+	newPage := m.activeTab / m.perPage
+	if newPage != m.paginator.Page {
+		m.paginator.Page = newPage
+	}
 }
 
 // SelectTab directly selects a tab by index
 func (m *TabsModel) SelectTab(index int) {
 	if index >= 0 && index < len(m.tabs) {
 		m.activeTab = index
+
+		// Auto-switch page
+		newPage := index / m.perPage
+		if newPage != m.paginator.Page {
+			m.paginator.Page = newPage
+		}
+	}
+}
+
+// NextPage navigates to the next page of tabs
+func (m *TabsModel) NextPage() {
+	m.paginator.NextPage()
+	// Move active tab to first tab of new page
+	m.activeTab = m.paginator.Page * m.perPage
+	if m.activeTab >= len(m.tabs) {
+		m.activeTab = len(m.tabs) - 1
+	}
+}
+
+// PrevPage navigates to the previous page of tabs
+func (m *TabsModel) PrevPage() {
+	m.paginator.PrevPage()
+	// Move active tab to first tab of new page
+	m.activeTab = m.paginator.Page * m.perPage
+}
+
+// ensureActiveTabOnCurrentPage synchronizes active tab with current page
+func (m *TabsModel) ensureActiveTabOnCurrentPage() {
+	if len(m.tabs) == 0 {
+		return
+	}
+
+	// Calculate which page the active tab is on
+	activePage := m.activeTab / m.perPage
+
+	// If page mismatch, move active tab to first tab of current page
+	if activePage != m.paginator.Page {
+		m.activeTab = m.paginator.Page * m.perPage
+		if m.activeTab >= len(m.tabs) {
+			m.activeTab = len(m.tabs) - 1
+		}
 	}
 }
 
@@ -129,18 +206,23 @@ func (m *TabsModel) SetWidth(width int) {
 	m.width = width
 }
 
-// View renders the tab bar
-func (m *TabsModel) View() string {
+// View renders the tab bar and returns the rendered string and its height
+func (m *TabsModel) View() (string, int) {
 	if len(m.tabs) == 0 {
-		return ""
+		return "", 0
 	}
 
+	// Use paginator to get visible tab range
+	start, end := m.paginator.GetSliceBounds(len(m.tabs))
+	visibleTabs := m.tabs[start:end]
+
+	// Render only visible tabs
 	var renderedTabs []string
+	for i, tab := range visibleTabs {
+		globalIndex := start + i
+		isActive := globalIndex == m.activeTab
 
-	for i, tab := range m.tabs {
 		var style lipgloss.Style
-		isActive := i == m.activeTab
-
 		if isActive {
 			// Active tab style with custom color
 			style = lipgloss.NewStyle().
@@ -185,19 +267,41 @@ func (m *TabsModel) View() string {
 	}
 
 	// Join tabs horizontally
-	row := lipgloss.JoinHorizontal(lipgloss.Top, renderedTabs...)
+	row := ""
+	if len(renderedTabs) > 0 {
+		row = lipgloss.JoinHorizontal(lipgloss.Top, renderedTabs...)
+	}
 
-	// Add subtle bottom border for the entire tab bar
-	gap := m.width - lipgloss.Width(row)
-	if gap > 0 {
+	// Add page indicator
+	pageIndicator := m.paginator.View()
+	pageStyle := lipgloss.NewStyle().
+		Foreground(styles.Subtle).
+		MarginLeft(2)
+
+	tabBar := lipgloss.JoinHorizontal(
+		lipgloss.Top,
+		row,
+		pageStyle.Render(pageIndicator),
+	)
+
+	// Fill gap (prevent negative widths)
+	gap := m.width - lipgloss.Width(tabBar)
+	if gap > 2 {
+		gapWidth := gap - 2
+		if gapWidth < 0 {
+			gapWidth = 0
+		}
 		gapStyle := lipgloss.NewStyle().
 			Border(tabBarGapBorder(), true).
 			BorderForeground(styles.Subtle).
-			Width(gap - 2)
-		row = lipgloss.JoinHorizontal(lipgloss.Bottom, row, gapStyle.Render(""))
+			Width(gapWidth)
+		tabBar = lipgloss.JoinHorizontal(lipgloss.Top, tabBar, gapStyle.Render(""))
 	}
 
-	return row
+	// Measure actual height
+	height := lipgloss.Height(tabBar)
+
+	return tabBar, height
 }
 
 // Border definitions for tabs (similar to Lip Gloss example)

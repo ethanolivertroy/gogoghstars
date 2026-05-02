@@ -251,7 +251,7 @@ func (m *ListModel) SetSize(width, height int) {
 	m.width = width
 	m.height = height
 	m.list.SetWidth(width)
-	m.list.SetHeight(height - 3)
+	m.list.SetHeight(height) // Parent already calculated the correct height
 	m.searchInput.Width = width - 4
 }
 

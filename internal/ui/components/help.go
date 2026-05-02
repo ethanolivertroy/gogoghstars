@@ -88,6 +88,10 @@ func (m *HelpModel) View() string {
 	b.WriteString(keyStyle.Render("Tab") + descStyle.Render("Next tab"))
 	b.WriteString("\n")
 	b.WriteString(keyStyle.Render("Shift+Tab") + descStyle.Render("Previous tab"))
+	b.WriteString("\n")
+	b.WriteString(keyStyle.Render("[ or Shift+←") + descStyle.Render("Previous page of tabs"))
+	b.WriteString("\n")
+	b.WriteString(keyStyle.Render("] or Shift+→") + descStyle.Render("Next page of tabs"))
 	b.WriteString("\n\n")
 
 	// List view section

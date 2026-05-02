@@ -109,7 +109,7 @@ func (m *DetailModel) SetSize(width, height int) {
 	m.width = width
 	m.height = height
 	m.viewport.Width = width
-	m.viewport.Height = height - 4
+	m.viewport.Height = height // Parent already calculated the correct height
 	m.updateContent()
 }
 

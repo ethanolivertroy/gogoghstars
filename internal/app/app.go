@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ethanolivertroy/gogoghstars/internal/github"
@@ -95,11 +96,27 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+
+		// Calculate content area height
+		// Tab bar: estimate 3 lines (border + content + border)
+		// Status bar: 1 line
+		// Blank line after tabs: 1 line
+		tabsHeight := 3
+		statusHeight := 1
+		blankLineHeight := 1
+		overhead := tabsHeight + statusHeight + blankLineHeight
+		contentHeight := m.height - overhead
+
+		// Enforce minimum height
+		if contentHeight < 5 {
+			contentHeight = 5
+		}
+
 		if !m.ready {
 			// Initialize components on first window size message
 			m.loadingView.SetSize(m.width, m.height)
 			m.tabsView.SetWidth(m.width)
-			m.listView = components.NewListModel(m.width, m.height-6) // Reserve space for tabs + status bar
+			m.listView = components.NewListModel(m.width, contentHeight)
 			m.ready = true
 		} else {
 			// Update component sizes
@@ -110,10 +127,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.tabsView.SetWidth(m.width)
 			}
 			if m.listView != nil {
-				m.listView.SetSize(m.width, m.height-6)
+				m.listView.SetSize(m.width, contentHeight)
 			}
 			if m.detailView != nil {
-				m.detailView.SetSize(m.width, m.height-6)
+				m.detailView.SetSize(m.width, contentHeight)
 			}
 			if m.helpView != nil {
 				m.helpView.SetSize(m.width, m.height)
@@ -139,6 +156,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "shift+tab":
 				m.tabsView.PrevTab()
 				m.switchToTab(m.tabsView.ActiveTabIndex())
+				return m, nil
+			case "shift+left", "[":
+				// Previous page of tabs
+				m.tabsView.PrevPage()
+				return m, nil
+			case "shift+right", "]":
+				// Next page of tabs
+				m.tabsView.NextPage()
 				return m, nil
 			}
 		}
@@ -368,7 +393,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			// Check if user selected a repo
 			if selectedRepo := m.listView.SelectedRepo(); selectedRepo != nil {
-				m.detailView = components.NewDetailModel(selectedRepo, m.width, m.height-6)
+				// Calculate content height for detail view
+				tabsHeight := 3
+				statusHeight := 1
+				blankLineHeight := 1
+				overhead := tabsHeight + statusHeight + blankLineHeight
+				contentHeight := m.height - overhead
+				if contentHeight < 5 {
+					contentHeight = 5
+				}
+
+				m.detailView = components.NewDetailModel(selectedRepo, m.width, contentHeight)
 
 				// Set lists information in detail view
 				repoLists, err := m.store.GetListsForRepo(selectedRepo.ID())
@@ -439,15 +474,15 @@ func (m *Model) View() string {
 		return m.loadingView.View()
 	}
 
-	var content string
+	// Measure components
+	var tabsRendered string
 
-	// Render tabs (only in list view)
-	var tabs string
 	if m.state.CurrentView == models.ViewList && m.tabsView != nil {
-		tabs = m.tabsView.View()
+		tabsRendered, _ = m.tabsView.View()
 	}
 
 	// Render current view
+	var content string
 	switch m.state.CurrentView {
 	case models.ViewList:
 		if m.listView != nil {
@@ -466,14 +501,19 @@ func (m *Model) View() string {
 		content = "Unknown view"
 	}
 
-	// Add status bar
+	// Render status bar
 	statusBar := m.renderStatusBar()
 
-	// Combine: tabs + content + status bar
-	if tabs != "" {
-		return tabs + "\n\n" + content + "\n" + statusBar
+	// Assemble layout using strings.Join
+	var parts []string
+	if tabsRendered != "" {
+		parts = append(parts, tabsRendered, "", content) // Empty string = blank line
+	} else {
+		parts = append(parts, content)
 	}
-	return content + "\n" + statusBar
+	parts = append(parts, statusBar)
+
+	return strings.Join(parts, "\n")
 }
 
 // renderStatusBar renders the status bar
